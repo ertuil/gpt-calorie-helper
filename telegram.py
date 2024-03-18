@@ -26,6 +26,7 @@ telegram_last_timestamp = defaultdict(lambda: None)
 telegram_rate_limit_lock = defaultdict(asyncio.Lock)
 
 bot = TelegramClient('bot', TELEGRAM_API_ID, TELEGRAM_API_HASH).start(bot_token=TELEGRAM_BOT_TOKEN)
+# self_client = TelegramClient('self', TELEGRAM_API_ID, TELEGRAM_API_HASH).start(phone="+14132686451", password="3NyfPRjuMTcT62o6")
 
 class PendingReplyManager:
     def __init__(self):

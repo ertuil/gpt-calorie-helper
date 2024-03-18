@@ -5,11 +5,17 @@ import traceback
 import openai
 
 from database import (
+    add_daily_history,
+    add_plan,
     db,
     add_whitelist,
     del_whitelist,
+    get_daily_history,
+    get_plan,
     get_whitelist,
     is_whitelist,
+    reset_daily_history,
+    reset_daily_history_all,
 )
 from log import setup_logging, appLogger
 from richtext import RichText
@@ -98,6 +104,447 @@ async def get_whitelist_handler(event: events.NewMessage.Event):
     raise events.StopPropagation
 
 
+@bot.on(events.NewMessage(pattern=r"/set_plan"))
+@only_private
+async def set_plan_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    reply_to_id = None
+    text = message.message
+    appLogger.info(
+        "New message: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    if text.startswith("/set_plan"):
+        text = text.replace("/set_plan", "").strip()
+
+    if len(text) == 0:
+        help_msg = """请输入你的性别、年龄、身高、体重、目标时间（天）、目标体重、平均日静息能量（千卡）、当前日均活动能量（千卡）和其他要求，以空格分隔。
+例如：男 25 180 90 365 75 1900 300
+"""
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    info_list = text.split(" ")
+    if len(info_list) < 8:
+        help_msg = "输入的信息不完整，请重新输入。"
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    personal_sex = info_list[0]
+    personal_age = info_list[1]
+    personal_height = info_list[2]
+    personal_weight = info_list[3]
+    personal_target_days = info_list[4]
+    personal_target_weight = info_list[5]
+    personal_rest_energy = info_list[6]
+    personal_activity_energy = info_list[7]
+
+    if len(info_list) > 8:
+        personal_other_requirements = " ".join(info_list[8:])
+    else:
+        personal_other_requirements = ""
+
+    personal_info = f"""个人信息：
+    性别：{personal_sex}
+    年龄：{personal_age}
+    身高：{personal_height}
+    体重：{personal_weight}
+    减肥目标时间：{personal_target_days}
+    减肥目标体重：{personal_target_weight}
+    当前平均日静息能量：{personal_rest_energy} 千卡
+    当前日均活动能量：{personal_activity_energy} 千卡
+    其他要求：{personal_other_requirements}
+"""
+
+    prompt = f"现在你是健康管理专家。请你为下面的用户指定减肥计划，具体包括：用户的基本信息；每日能量赤字；每日摄入的热量；早餐、中餐、晚餐、零食的摄入热量推荐值、推荐的运动量和运动时间、其他建议。热量单位使用千卡。"
+    new_message = personal_info
+
+    db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, DEFAULT_MODEL)
+
+    chat_history = [new_message]
+
+    error_cnt = 0
+    while True:
+        reply = ""
+        async with BotReplyMessages(
+            chat_id, msg_id, f"[{DEFAULT_MODEL}] "
+        ) as replymsgs:
+            try:
+                stream = completion(
+                    chat_history, DEFAULT_MODEL, chat_id, msg_id, prompt
+                )
+                first_update_timestamp = None
+                async for delta in stream:
+                    reply += delta
+                    if first_update_timestamp is None:
+                        first_update_timestamp = time.time()
+                    if time.time() >= first_update_timestamp + FIRST_BATCH_DELAY:
+                        await replymsgs.update(
+                            RichText.from_markdown(reply) + " [!Generating...]"
+                        )
+                await replymsgs.update(RichText.from_markdown(reply))
+                await replymsgs.finalize()
+                for message_id, _ in replymsgs.replied_msgs:
+                    db[repr((chat_id, message_id))] = (
+                        True,
+                        reply,
+                        msg_id,
+                        DEFAULT_MODEL,
+                    )
+
+                ## save plan
+                appLogger.info("Saving plan for chat_id=%r content=%r", chat_id, reply)
+                add_plan(chat_id, reply)
+                reset_daily_history_all(chat_id)
+                break
+            except Exception as e:
+                error_cnt += 1
+                appLogger.exception(
+                    "Error (chat_id=%r, msg_id=%r, cnt=%r): %s",
+                    chat_id,
+                    msg_id,
+                    error_cnt,
+                    e,
+                )
+                will_retry = (
+                    not isinstance(e, openai.BadRequestError)
+                    and error_cnt <= OPENAI_MAX_RETRY
+                )
+                error_msg = (
+                    f"[!] Error: {traceback.format_exception_only(e)[-1].strip()}"
+                )
+                if will_retry:
+                    error_msg += f"\nRetrying ({error_cnt}/{OPENAI_MAX_RETRY})..."
+                if reply:
+                    error_msg = reply + "\n\n" + error_msg
+                await replymsgs.update(error_msg)
+                if will_retry:
+                    await asyncio.sleep(OPENAI_RETRY_INTERVAL)
+                if not will_retry:
+                    break
+
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"/get_plan"))
+@only_private
+async def get_plan_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    reply_to_id = None
+    text = message.message
+    appLogger.info(
+        "Get Plan: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    self_plan = get_plan(chat_id)
+    if self_plan is None:
+        help_msg = "请先设置你的减肥计划。(/set_plan)"
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    await send_message(message.chat_id, self_plan, message.id)
+
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"^[早中午晚夜运动零食].*"))
+@only_private
+async def daily_record_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    reply_to_id = None
+    text = message.message
+    appLogger.info(
+        "New message: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    self_plan = get_plan(chat_id)
+    if self_plan is None:
+        help_msg = "请先设置你的减肥计划。(/set_plan)"
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    prompt = f"""现在你是健康管理专家。你为用户指定的减肥计划是
+{self_plan}
+
+请你根据用户输入，估算用户的饮食摄入或运动消耗的热量，并判断是否符合减肥计划。热量单位使用千卡。请直接给出评估结果。
+"""
+
+    new_message = text
+
+    db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, DEFAULT_MODEL)
+
+    chat_history = [new_message]
+
+    error_cnt = 0
+    while True:
+        reply = ""
+        async with BotReplyMessages(
+            chat_id, msg_id, f"[{DEFAULT_MODEL}] "
+        ) as replymsgs:
+            try:
+                stream = completion(
+                    chat_history, DEFAULT_MODEL, chat_id, msg_id, prompt
+                )
+                first_update_timestamp = None
+                async for delta in stream:
+                    reply += delta
+                    if first_update_timestamp is None:
+                        first_update_timestamp = time.time()
+                    if time.time() >= first_update_timestamp + FIRST_BATCH_DELAY:
+                        await replymsgs.update(
+                            RichText.from_markdown(reply) + " [!Generating...]"
+                        )
+                await replymsgs.update(RichText.from_markdown(reply))
+                await replymsgs.finalize()
+                for message_id, _ in replymsgs.replied_msgs:
+                    db[repr((chat_id, message_id))] = (
+                        True,
+                        reply,
+                        msg_id,
+                        DEFAULT_MODEL,
+                    )
+
+                ## save daily record
+                appLogger.info(
+                    "Saving daily record for chat_id=%r content=%r suggestion=%r",
+                    chat_id,
+                    new_message,
+                    reply,
+                )
+                add_daily_history(chat_id, [new_message, reply])
+                break
+            except Exception as e:
+                error_cnt += 1
+                appLogger.exception(
+                    "Error (chat_id=%r, msg_id=%r, cnt=%r): %s",
+                    chat_id,
+                    msg_id,
+                    error_cnt,
+                    e,
+                )
+                will_retry = (
+                    not isinstance(e, openai.BadRequestError)
+                    and error_cnt <= OPENAI_MAX_RETRY
+                )
+                error_msg = (
+                    f"[!] Error: {traceback.format_exception_only(e)[-1].strip()}"
+                )
+                if will_retry:
+                    error_msg += f"\nRetrying ({error_cnt}/{OPENAI_MAX_RETRY})..."
+                if reply:
+                    error_msg = reply + "\n\n" + error_msg
+                await replymsgs.update(error_msg)
+                if will_retry:
+                    await asyncio.sleep(OPENAI_RETRY_INTERVAL)
+                if not will_retry:
+                    break
+
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"/reset_daily_history"))
+@only_private
+async def reset_daily_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    text = message.message
+    appLogger.info(
+        "Reset daily information handler: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    try:
+        reset_daily_history(chat_id)
+    except:
+        help_msg = "reset daily information failed"
+        await send_message(message.chat_id, help_msg, message.id)
+
+    help_msg = "reset daily information successful"
+    await send_message(message.chat_id, help_msg, message.id)
+
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"/reset_daily_history_all"))
+@only_private
+async def reset_all_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    text = message.message
+    appLogger.info(
+        "Reset daily information handler: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    try:
+        reset_daily_history_all(chat_id)
+    except:
+        help_msg = "reset all daily information failed"
+        await send_message(message.chat_id, help_msg, message.id)
+
+    help_msg = "reset all daily information successful"
+    await send_message(message.chat_id, help_msg, message.id)
+
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"/report"))
+@only_private
+async def daily_report_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    reply_to_id = None
+    text = message.message
+    appLogger.info(
+        "Daily Report Handler: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    self_plan = get_plan(chat_id)
+    if self_plan is None:
+        help_msg = "请先设置你的减肥计划。(/set_plan)"
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    daily_history = get_daily_history(chat_id)
+    if daily_history is None or len(daily_history) == 0:
+        help_msg = "没有找到你的每日记录。"
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    input_list = daily_history[::2]
+    suggest_list = daily_history[1::2]
+    msg_list = []
+    max_pair = min(len(input_list), len(suggest_list))
+    for idx in range(max_pair):
+        i = input_list[idx]
+        s = suggest_list[idx]
+        s = s.replace("\n", "\t")
+        msg = f"情况： {i} \t 意见：{s}"
+        msg_list.append(msg)
+
+    test_query = "\n".join(msg_list)
+    if len(test_query) > GPT_INPUT_LIMIT:
+        test_query = "\n".join(input_list)
+
+    prompt = f"""现在你是健康管理专家。你为用户指定的减肥计划是
+{self_plan}
+
+请你根据用户输入的全天饮食或运动状况，评估用户全天的热量摄入和消耗，并评估是否符合减肥计划。热量单位使用千卡。请直接给出评估结果。
+"""
+
+    new_message = test_query
+
+    db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, DEFAULT_MODEL)
+
+    chat_history = [new_message]
+
+    error_cnt = 0
+    while True:
+        reply = ""
+        async with BotReplyMessages(
+            chat_id, msg_id, f"[{DEFAULT_MODEL}] "
+        ) as replymsgs:
+            try:
+                stream = completion(
+                    chat_history, DEFAULT_MODEL, chat_id, msg_id, prompt
+                )
+                first_update_timestamp = None
+                async for delta in stream:
+                    reply += delta
+                    if first_update_timestamp is None:
+                        first_update_timestamp = time.time()
+                    if time.time() >= first_update_timestamp + FIRST_BATCH_DELAY:
+                        await replymsgs.update(
+                            RichText.from_markdown(reply) + " [!Generating...]"
+                        )
+                await replymsgs.update(RichText.from_markdown(reply))
+                await replymsgs.finalize()
+                for message_id, _ in replymsgs.replied_msgs:
+                    db[repr((chat_id, message_id))] = (
+                        True,
+                        reply,
+                        msg_id,
+                        DEFAULT_MODEL,
+                    )
+                break
+            except Exception as e:
+                error_cnt += 1
+                appLogger.exception(
+                    "Error (chat_id=%r, msg_id=%r, cnt=%r): %s",
+                    chat_id,
+                    msg_id,
+                    error_cnt,
+                    e,
+                )
+                will_retry = (
+                    not isinstance(e, openai.BadRequestError)
+                    and error_cnt <= OPENAI_MAX_RETRY
+                )
+                error_msg = (
+                    f"[!] Error: {traceback.format_exception_only(e)[-1].strip()}"
+                )
+                if will_retry:
+                    error_msg += f"\nRetrying ({error_cnt}/{OPENAI_MAX_RETRY})..."
+                if reply:
+                    error_msg = reply + "\n\n" + error_msg
+                await replymsgs.update(error_msg)
+                if will_retry:
+                    await asyncio.sleep(OPENAI_RETRY_INTERVAL)
+                if not will_retry:
+                    break
+
+    raise events.StopPropagation
+
+
 @bot.on(events.NewMessage)
 @only_whitelist
 async def reply_handler(event: events.NewMessage.Event):
@@ -116,31 +563,18 @@ async def reply_handler(event: events.NewMessage.Event):
         message.document,
     )
     reply_to_id = None
-    model = DEFAULT_MODEL
-    extra_photo_message = None
-    extra_document_message = None
-    if (
-        not text and message.photo is None and message.document is None
-    ):  # unknown media types
+    if not text:
         return
     if message.is_reply:
         reply_to_message = await message.get_reply_message()
         if reply_to_message.sender_id == TELEGRAM_BOT_ID:  # user reply to bot message
             reply_to_id = message.reply_to.reply_to_msg_id
             await pending_reply_manager.wait_for((chat_id, reply_to_id))
-        elif reply_to_message.photo is not None:  # user reply to a photo
-            extra_photo_message = reply_to_message
-        elif reply_to_message.document is not None:  # user reply to a document
-            extra_document_message = reply_to_message
         else:
             return
-    if (
-        not message.is_reply
-        or extra_photo_message is not None
-        or extra_document_message is not None
-    ):  # new message
+    if not message.is_reply:  # new message
         if text.startswith("!"):
-            text = text[len(m["prefix"]) :]
+            text = text[1:]
             model = DEFAULT_MODEL
         else:  # not reply or new message to bot
             if chat_id == sender_id:  # if in private chat, send hint
@@ -151,56 +585,7 @@ async def reply_handler(event: events.NewMessage.Event):
                 )
             return
 
-    photo_message = message if message.photo is not None else extra_photo_message
-    photo_hash = None
-    if photo_message is not None:
-        if photo_message.grouped_id is not None:
-            await send_message(
-                chat_id,
-                "Grouped photos are not yet supported, but will be supported soon",
-                msg_id,
-            )
-            return
-        photo_blob = await photo_message.download_media(bytes)
-        photo_hash = save_photo(photo_blob)
-
-    document_message = (
-        message if message.document is not None else extra_document_message
-    )
-    document_text = None
-    if document_message is not None:
-        if document_message.grouped_id is not None:
-            await send_message(
-                chat_id,
-                "Grouped files are not yet supported, but will be supported soon",
-                msg_id,
-            )
-            return
-        if document_message.document.size > GPT_INPUT_LIMIT:
-            await send_message(chat_id, "File too large", msg_id)
-            return
-        document_blob = await document_message.download_media(bytes)
-        try:
-            document_text = document_blob.decode()
-            assert all(c != "\x00" for c in document_text)
-        except:
-            await send_message(
-                chat_id, "File is not text file or not valid UTF-8", msg_id
-            )
-            return
-
-    if photo_hash:
-        new_message = [
-            {"type": "text", "text": text},
-            {"type": "image", "hash": photo_hash},
-        ]
-    elif document_text:
-        if text:
-            new_message = document_text + "\n\n" + text
-        else:
-            new_message = document_text
-    else:
-        new_message = text
+    new_message = text
 
     db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, model)
 
@@ -261,6 +646,7 @@ async def reply_handler(event: events.NewMessage.Event):
 
 
 async def main():
+
     async with bot:
 
         assert await bot(
@@ -271,9 +657,14 @@ async def main():
                     types.BotCommand(command, description)
                     for command, description in [
                         ("ping", "Test bot connectivity"),
-                        ("add_whitelist", "Add chat to whitelist"),
-                        ("del_whitelist", "Delete chat from whitelist"),
+                        ("report", "Report your daily diet and exercise"),
+                        ("set_plan", "Set your personal diet plan"),
+                        ("get_plan", "Get your personal diet plan"),
+                        ("add_whitelist", "Add user to whitelist (admin only)"),
+                        ("del_whitelist", "Delete user from whitelist (admin only)"),
                         ("get_whitelist", "Get whitelist"),
+                        ("reset_daily_history", "Reset your today's daily history"),
+                        ("reset_daily_history_all", "Reset all your daily history"),
                     ]
                 ],
             )

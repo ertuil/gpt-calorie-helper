@@ -2,6 +2,7 @@ import base64
 import copy
 import datetime
 import os
+from typing import Optional
 
 import httpx
 from openai import AsyncOpenAI, OpenAI
@@ -32,14 +33,16 @@ aclient = openai.AsyncOpenAI(
 )
 
 def get_prompt(model):
-    for m in MODELS:
-        if m['model'] == model:
-            return m['prompt_template'].replace('{current_time}', (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%Y-%m-%d %H:%M:%S'))
-    raise ValueError('Model not found')
+    current_time = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%Y-%m-%d %H:%M:%S')
+    prompt = f"You are ChatGPT Telegram bot. ChatGPT is a large language model trained by OpenAI, based on the GPT-4 architecture. Answer as concisely as possible. Knowledge cutoff: Dec 2023. Current Beijing Time: {current_time}"
+    return prompt
 
-async def completion(chat_history, model, chat_id, msg_id): # chat_history = [user, ai, user, ai, ..., user]
+async def completion(chat_history, model, chat_id, msg_id, prompt: Optional[str]): # chat_history = [user, ai, user, ai, ..., user]
+    if prompt is None:
+        prompt = get_prompt(model)
+
     assert len(chat_history) % 2 == 1
-    messages=[{"role": "system", "content": get_prompt(model)}]
+    messages=[{"role": "system", "content": prompt}]
     roles = ["user", "assistant"]
     role_id = 0
     for msg in chat_history:
@@ -49,7 +52,7 @@ async def completion(chat_history, model, chat_id, msg_id): # chat_history = [us
     stream = await aclient.chat.completions.create(model=model, messages=messages, stream=True)
     finished = False
     async for response in stream:
-        appLogger.info('Response (chat_id=%r, msg_id=%r): %s', chat_id, msg_id, response)
+        # appLogger.info('Response (chat_id=%r, msg_id=%r): %s', chat_id, msg_id, response)
         assert not finished
         obj = response.choices[0]
         if obj.delta.role is not None:
@@ -58,7 +61,8 @@ async def completion(chat_history, model, chat_id, msg_id): # chat_history = [us
         if obj.delta.content is not None:
             yield obj.delta.content
         if obj.finish_reason is not None or ('finish_details' in obj.model_extra and obj.finish_details is not None):
-            assert all(item is None for item in [
+            appLogger.info(f"{obj.delta}")
+            assert all(item is None or item == "" for item in [
                 obj.delta.content,
                 obj.delta.function_call,
                 obj.delta.role,

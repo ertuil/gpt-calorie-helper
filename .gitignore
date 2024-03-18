@@ -9,3 +9,5 @@ bot.session
 bot.session-journal
 !data/.gitkeep
 !data/photos/.gitkeep
+*.session
+*.session-journal

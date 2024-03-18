@@ -12,3 +12,10 @@ services:
           - TELEGRAM_BOT_TOKEN=
           - TELEGRAM_API_ID=
           - TELEGRAM_API_HASH=
+          - OPENAI_BASE_URL=
+          - OPENAI_API_KEY=
+          - DEFAULT_MODEL=
+          - GOOGLE_API_KEY=
+          - GOOGLE_CSE_ID=
+          - TELEGRAM_USER_PHONE=
+          - TELEGRAM_USER_PASSWORD=
