@@ -105,7 +105,7 @@ async def get_whitelist_handler(event: events.NewMessage.Event):
 
 
 @bot.on(events.NewMessage(pattern=r"/set_plan"))
-@only_private
+@only_whitelist
 async def set_plan_handler(event: events.NewMessage.Event):
     message: Message = event.message
     chat_id = message.chat_id
@@ -114,7 +114,7 @@ async def set_plan_handler(event: events.NewMessage.Event):
     reply_to_id = None
     text = message.message
     appLogger.info(
-        "New message: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        "Set Plan: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
         chat_id,
         sender_id,
         msg_id,
@@ -165,7 +165,7 @@ async def set_plan_handler(event: events.NewMessage.Event):
     其他要求：{personal_other_requirements}
 """
 
-    prompt = f"现在你是健康管理专家。请你为下面的用户指定减肥计划，具体包括：用户的基本信息；每日能量赤字；每日摄入的热量；早餐、中餐、晚餐、零食的摄入热量推荐值、推荐的运动量和运动时间、其他建议。热量单位使用千卡。"
+    prompt = f"现在你是健康管理专家。请你为下面的用户指定减肥计划，具体包括：用户的基本信息；每日能量赤字；每日摄入的热量；早餐、中餐、晚餐、零食的摄入热量推荐值、推荐的运动量和运动时间、其他建议。热量单位使用千卡。请直接给出减肥计划。"
     new_message = personal_info
 
     db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, DEFAULT_MODEL)
@@ -203,8 +203,8 @@ async def set_plan_handler(event: events.NewMessage.Event):
 
                 ## save plan
                 appLogger.info("Saving plan for chat_id=%r content=%r", chat_id, reply)
-                add_plan(chat_id, reply)
-                reset_daily_history_all(chat_id)
+                add_plan(sender_id, reply)
+                reset_daily_history_all(sender_id)
                 break
             except Exception as e:
                 error_cnt += 1
@@ -236,7 +236,7 @@ async def set_plan_handler(event: events.NewMessage.Event):
 
 
 @bot.on(events.NewMessage(pattern=r"/get_plan"))
-@only_private
+@only_whitelist
 async def get_plan_handler(event: events.NewMessage.Event):
     message: Message = event.message
     chat_id = message.chat_id
@@ -254,7 +254,7 @@ async def get_plan_handler(event: events.NewMessage.Event):
         message.document,
     )
 
-    self_plan = get_plan(chat_id)
+    self_plan = get_plan(sender_id)
     if self_plan is None:
         help_msg = "请先设置你的减肥计划。(/set_plan)"
         await send_message(message.chat_id, help_msg, message.id)
@@ -265,8 +265,8 @@ async def get_plan_handler(event: events.NewMessage.Event):
     raise events.StopPropagation
 
 
-@bot.on(events.NewMessage(pattern=r"^[早中午晚夜运动零食].*"))
-@only_private
+@bot.on(events.NewMessage(pattern=r"^[早中午晚夜运动水果零食].*"))
+@only_whitelist
 async def daily_record_handler(event: events.NewMessage.Event):
     message: Message = event.message
     chat_id = message.chat_id
@@ -275,7 +275,7 @@ async def daily_record_handler(event: events.NewMessage.Event):
     reply_to_id = None
     text = message.message
     appLogger.info(
-        "New message: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        "Daily Record: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
         chat_id,
         sender_id,
         msg_id,
@@ -284,7 +284,7 @@ async def daily_record_handler(event: events.NewMessage.Event):
         message.document,
     )
 
-    self_plan = get_plan(chat_id)
+    self_plan = get_plan(sender_id)
     if self_plan is None:
         help_msg = "请先设置你的减肥计划。(/set_plan)"
         await send_message(message.chat_id, help_msg, message.id)
@@ -338,7 +338,7 @@ async def daily_record_handler(event: events.NewMessage.Event):
                     new_message,
                     reply,
                 )
-                add_daily_history(chat_id, [new_message, reply])
+                add_daily_history(sender_id, [new_message, reply])
                 break
             except Exception as e:
                 error_cnt += 1
@@ -370,7 +370,7 @@ async def daily_record_handler(event: events.NewMessage.Event):
 
 
 @bot.on(events.NewMessage(pattern=r"/reset_daily_history"))
-@only_private
+@only_whitelist
 async def reset_daily_handler(event: events.NewMessage.Event):
     message: Message = event.message
     chat_id = message.chat_id
@@ -388,7 +388,7 @@ async def reset_daily_handler(event: events.NewMessage.Event):
     )
 
     try:
-        reset_daily_history(chat_id)
+        reset_daily_history(sender_id)
     except:
         help_msg = "reset daily information failed"
         await send_message(message.chat_id, help_msg, message.id)
@@ -400,7 +400,7 @@ async def reset_daily_handler(event: events.NewMessage.Event):
 
 
 @bot.on(events.NewMessage(pattern=r"/reset_daily_history_all"))
-@only_private
+@only_whitelist
 async def reset_all_handler(event: events.NewMessage.Event):
     message: Message = event.message
     chat_id = message.chat_id
@@ -418,7 +418,7 @@ async def reset_all_handler(event: events.NewMessage.Event):
     )
 
     try:
-        reset_daily_history_all(chat_id)
+        reset_daily_history_all(sender_id)
     except:
         help_msg = "reset all daily information failed"
         await send_message(message.chat_id, help_msg, message.id)
@@ -430,7 +430,7 @@ async def reset_all_handler(event: events.NewMessage.Event):
 
 
 @bot.on(events.NewMessage(pattern=r"/report"))
-@only_private
+@only_whitelist
 async def daily_report_handler(event: events.NewMessage.Event):
     message: Message = event.message
     chat_id = message.chat_id
@@ -448,32 +448,30 @@ async def daily_report_handler(event: events.NewMessage.Event):
         message.document,
     )
 
-    self_plan = get_plan(chat_id)
+    self_plan = get_plan(sender_id)
     if self_plan is None:
         help_msg = "请先设置你的减肥计划。(/set_plan)"
         await send_message(message.chat_id, help_msg, message.id)
         raise events.StopPropagation
 
-    daily_history = get_daily_history(chat_id)
+    daily_history = get_daily_history(sender_id)
     if daily_history is None or len(daily_history) == 0:
         help_msg = "没有找到你的每日记录。"
         await send_message(message.chat_id, help_msg, message.id)
         raise events.StopPropagation
 
     input_list = daily_history[::2]
-    suggest_list = daily_history[1::2]
-    msg_list = []
-    max_pair = min(len(input_list), len(suggest_list))
-    for idx in range(max_pair):
-        i = input_list[idx]
-        s = suggest_list[idx]
-        s = s.replace("\n", "\t")
-        msg = f"情况： {i} \t 意见：{s}"
-        msg_list.append(msg)
+    # suggest_list = daily_history[1::2]
+    # msg_list = []
+    # max_pair = min(len(input_list), len(suggest_list))
+    # for idx in range(max_pair):
+    #     i = input_list[idx]
+    #     s = suggest_list[idx]
+    #     s = s.replace("\n", "\t")
+    #     msg = f"情况： {i} \t 意见：{s}"
+    #     msg_list.append(msg)
 
-    test_query = "\n".join(msg_list)
-    if len(test_query) > GPT_INPUT_LIMIT:
-        test_query = "\n".join(input_list)
+    test_query = "\n".join(input_list)
 
     prompt = f"""现在你是健康管理专家。你为用户指定的减肥计划是
 {self_plan}
@@ -515,6 +513,99 @@ async def daily_report_handler(event: events.NewMessage.Event):
                         msg_id,
                         DEFAULT_MODEL,
                     )
+                break
+            except Exception as e:
+                error_cnt += 1
+                appLogger.exception(
+                    "Error (chat_id=%r, msg_id=%r, cnt=%r): %s",
+                    chat_id,
+                    msg_id,
+                    error_cnt,
+                    e,
+                )
+                will_retry = (
+                    not isinstance(e, openai.BadRequestError)
+                    and error_cnt <= OPENAI_MAX_RETRY
+                )
+                error_msg = (
+                    f"[!] Error: {traceback.format_exception_only(e)[-1].strip()}"
+                )
+                if will_retry:
+                    error_msg += f"\nRetrying ({error_cnt}/{OPENAI_MAX_RETRY})..."
+                if reply:
+                    error_msg = reply + "\n\n" + error_msg
+                await replymsgs.update(error_msg)
+                if will_retry:
+                    await asyncio.sleep(OPENAI_RETRY_INTERVAL)
+                if not will_retry:
+                    break
+
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"/search"))
+@only_whitelist
+async def search_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    reply_to_id = None
+    text = message.message
+    appLogger.info(
+        "Set Plan: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    if text.startswith("/search"):
+        text = text.replace("/search", "").strip()
+
+    if len(text) == 0:
+        help_msg = """请输入谷歌搜索关键词
+"""
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    new_message = text
+
+    db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, DEFAULT_MODEL)
+
+    chat_history = [new_message]
+
+    error_cnt = 0
+    while True:
+        reply = ""
+        async with BotReplyMessages(
+            chat_id, msg_id, f"[{DEFAULT_MODEL}] "
+        ) as replymsgs:
+            try:
+                stream = completion(
+                    chat_history, DEFAULT_MODEL, chat_id, msg_id, prompt=None, search=True
+                )
+                first_update_timestamp = None
+                async for delta in stream:
+                    reply += delta
+                    if first_update_timestamp is None:
+                        first_update_timestamp = time.time()
+                    if time.time() >= first_update_timestamp + FIRST_BATCH_DELAY:
+                        await replymsgs.update(
+                            RichText.from_markdown(reply) + " [!Generating...]"
+                        )
+                await replymsgs.update(RichText.from_markdown(reply))
+                await replymsgs.finalize()
+                for message_id, _ in replymsgs.replied_msgs:
+                    db[repr((chat_id, message_id))] = (
+                        True,
+                        reply,
+                        msg_id,
+                        DEFAULT_MODEL,
+                    )
+
                 break
             except Exception as e:
                 error_cnt += 1
@@ -658,6 +749,7 @@ async def main():
                     for command, description in [
                         ("ping", "Test bot connectivity"),
                         ("report", "Report your daily diet and exercise"),
+                        ("search", "Use Google Search to search heat and other information"),
                         ("set_plan", "Set your personal diet plan"),
                         ("get_plan", "Get your personal diet plan"),
                         ("add_whitelist", "Add user to whitelist (admin only)"),
@@ -670,6 +762,7 @@ async def main():
             )
         )
         await bot.run_until_disconnected()
+        db.close()
 
 
 if __name__ == "__main__":

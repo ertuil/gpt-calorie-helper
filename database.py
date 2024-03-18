@@ -1,6 +1,7 @@
 import datetime
 import shelve
 from typing import List
+import atexit
 
 
 def open_db(filename: str = "data/database.db") -> shelve.Shelf:
@@ -9,7 +10,8 @@ def open_db(filename: str = "data/database.db") -> shelve.Shelf:
 
     if "whitelist" not in db:
         db["whitelist"] = set()
-
+    
+    atexit.register(db.close)
     return db
 
 
@@ -42,33 +44,33 @@ def get_whitelist():
     return db["whitelist"]
 
 
-def add_plan(chat_id, plan: str):
-    key = f"plan-{chat_id}"
+def add_plan(user_id, plan: str):
+    key = f"plan-{user_id}"
     db[key] = plan
     db.sync()
 
 
-def get_plan(chat_id):
-    key = f"plan-{chat_id}"
+def get_plan(user_id):
+    key = f"plan-{user_id}"
     return db.get(key, None)
 
 
-def get_daily_history(chat_id):
+def get_daily_history(user_id):
     today = datetime.date.today().strftime("%Y-%m-%d")
-    key = f"daily-{chat_id}-{today}"
+    key = f"daily-{user_id}-{today}"
     return db.get(key, None)
 
 
-def reset_daily_history(chat_id):
+def reset_daily_history(user_id):
     today = datetime.date.today().strftime("%Y-%m-%d")
-    key = f"daily-{chat_id}-{today}"
+    key = f"daily-{user_id}-{today}"
     db[key] = []
     db.sync()
 
 
-def add_daily_history(chat_id, msgs: List[str]):
+def add_daily_history(user_id, msgs: List[str]):
     today = datetime.date.today().strftime("%Y-%m-%d")
-    key = f"daily-{chat_id}-{today}"
+    key = f"daily-{user_id}-{today}"
     if key not in db:
         db[key] = []
 
@@ -77,8 +79,8 @@ def add_daily_history(chat_id, msgs: List[str]):
     db.sync()
 
 
-def reset_daily_history_all(chat_id):
-    kw = f"daily-{chat_id}-"
+def reset_daily_history_all(user_id):
+    kw = f"daily-{user_id}-"
     removed_keys = [k for k in db if k.startswith(kw)]
     for k in removed_keys:
         del db[k]
