@@ -442,7 +442,7 @@ async def del_daily_meal_handler(event: events.NewMessage.Event):
         reset_daily_history(sender_id)
         add_daily_history(sender_id, new_msgs)
 
-        input_list = daily_history[::2]
+        input_list = new_msgs[::2]
         output_msg = "\n".join(input_list)
         output_msg = "【更新】您的每日记录为：\n" + output_msg
         await send_message(message.chat_id, output_msg, message.id)
