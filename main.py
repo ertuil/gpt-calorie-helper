@@ -265,7 +265,7 @@ async def get_plan_handler(event: events.NewMessage.Event):
     raise events.StopPropagation
 
 
-@bot.on(events.NewMessage(pattern=r"^[早中午晚夜运动水果零食].*"))
+@bot.on(events.NewMessage(pattern=r"^[早中午晚夜运动锻炼水果零食].*"))
 @only_whitelist
 async def daily_record_handler(event: events.NewMessage.Event):
     message: Message = event.message
@@ -372,6 +372,83 @@ async def daily_record_handler(event: events.NewMessage.Event):
                 if not will_retry:
                     break
 
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"/get_daily_meal"))
+@only_whitelist
+async def get_daily_meal_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    text = message.message
+    appLogger.info(
+        "Get Daily Meal: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    daily_history = get_daily_history(sender_id)
+    if daily_history is None or len(daily_history) == 0:
+        help_msg = "没有找到你的每日记录。"
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+    
+    input_list = daily_history[::2]
+    output_msg = "\n".join(input_list)
+    output_msg = "您的每日记录：\n" + output_msg
+    await send_message(message.chat_id, output_msg, message.id)
+    raise events.StopPropagation
+
+
+@bot.on(events.NewMessage(pattern=r"/del_daily_meal"))
+@only_whitelist
+async def del_daily_meal_handler(event: events.NewMessage.Event):
+    message: Message = event.message
+    chat_id = message.chat_id
+    sender_id = message.sender_id
+    msg_id = message.id
+    text = message.message
+    appLogger.info(
+        "Get Daily Meal: chat_id=%r, sender_id=%r, msg_id=%r, text=%r, photo=%s, document=%s",
+        chat_id,
+        sender_id,
+        msg_id,
+        text,
+        message.photo,
+        message.document,
+    )
+
+    daily_history = get_daily_history(sender_id)
+    if daily_history is None or len(daily_history) == 0:
+        help_msg = "没有找到你的每日记录。"
+        await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+    
+    lx = len(daily_history)
+    if lx % 2 != 0:
+        new_lx = lx - 2
+    else:
+        new_lx = lx - 1
+
+    new_msgs = daily_history[:new_lx]
+
+    try:
+        reset_daily_history(sender_id)
+        add_daily_history(sender_id, new_msgs)
+
+        input_list = daily_history[::2]
+        output_msg = "\n".join(input_list)
+        output_msg = "【更新】您的每日记录为：\n" + output_msg
+        await send_message(message.chat_id, output_msg, message.id)
+    except:
+        help_msg = "删除每日记录失败"
+        await send_message(message.chat_id, help_msg, message.id)
     raise events.StopPropagation
 
 
@@ -760,7 +837,9 @@ async def main():
                     types.BotCommand(command, description)
                     for command, description in [
                         ("ping", "测试Bot连通性"),
-                        ("report", "报告每日饮食和运动情况"),
+                        ("report", "报告每日饮食和运动情况（日报）"),
+                        ("get_daily_meal", "获取你的今日进食/运动记录"),
+                        ("del_daily_meal", "删除你的最近一条今日进食/运动记录"),
                         (
                             "search",
                             "使用谷歌搜索饮食热量",
