@@ -1,0 +1,11 @@
+**/.vscode
+**/__pycahce__
+*.log
+data/*.db
+data/photos/*
+env
+docker-compose.yml
+bot.session
+bot.session-journal
+!data/.gitkeep
+!data/photos/.gitkeep

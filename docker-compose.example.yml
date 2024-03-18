@@ -1,0 +1,14 @@
+version: '3'
+
+services:
+    gch:
+        build: .
+        volumes:
+            - ./:/app
+        command: python main.py
+        restart: always
+        environment:
+          - TELEGRAM_ADMIN_ID=
+          - TELEGRAM_BOT_TOKEN=
+          - TELEGRAM_API_ID=
+          - TELEGRAM_API_HASH=

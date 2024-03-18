@@ -1,0 +1,6 @@
+**/.vscode
+**/__pycahce__
+*.log
+env
+bot.session
+bot.session-journal
