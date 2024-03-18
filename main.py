@@ -436,7 +436,7 @@ async def del_daily_meal_handler(event: events.NewMessage.Event):
     else:
         new_lx = lx - 1
 
-    new_msgs = daily_history[:new_lx]
+    new_msgs = daily_history[:new_lx].copy()
 
     try:
         reset_daily_history(sender_id)
