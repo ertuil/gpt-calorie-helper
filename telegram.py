@@ -3,7 +3,7 @@ from collections import defaultdict
 import hashlib
 import os
 import time
-from typing import Dict
+from typing import Dict, Optional
 
 from log import appLogger
 from telethon import TelegramClient, events, errors, functions, types
@@ -160,7 +160,7 @@ def load_photo(h):
 
 @retry()
 @ensure_interval()
-async def send_message(chat_id, text, reply_to_message_id):
+async def send_message(chat_id, text, reply_to_message_id, buttons: Optional[any] = None):
     appLogger.info('Sending message: chat_id=%r, reply_to_message_id=%r, text=%r', chat_id, reply_to_message_id, text)
     text = RichText(text)
     text, entities = text.to_telegram()
@@ -170,6 +170,7 @@ async def send_message(chat_id, text, reply_to_message_id):
         reply_to=reply_to_message_id,
         link_preview=False,
         formatting_entities=entities,
+        buttons=buttons,
     )
     appLogger.info('Message sent: chat_id=%r, reply_to_message_id=%r, message_id=%r', chat_id, reply_to_message_id, msg.id)
     return msg.id

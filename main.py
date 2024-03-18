@@ -30,7 +30,7 @@ from telegram import (
     only_whitelist,
     TELEGRAM_BOT_ID,
 )
-from telethon import events, types, functions
+from telethon import Button, events, types, functions
 from telethon.tl.custom.message import Message
 from gpt import (
     FIRST_BATCH_DELAY,
@@ -288,6 +288,12 @@ async def daily_record_handler(event: events.NewMessage.Event):
     if self_plan is None:
         help_msg = "请先设置你的减肥计划。(/set_plan)"
         await send_message(message.chat_id, help_msg, message.id)
+        raise events.StopPropagation
+
+    if "-q" in text:
+        text = text.replace("-q", "").strip()
+        add_daily_history(sender_id, [text, text])
+        await send_message(message.chat_id, "记录成功", message.id, )
         raise events.StopPropagation
 
     prompt = f"""现在你是健康管理专家。你为用户指定的减肥计划是
@@ -585,7 +591,12 @@ async def search_handler(event: events.NewMessage.Event):
         ) as replymsgs:
             try:
                 stream = completion(
-                    chat_history, DEFAULT_MODEL, chat_id, msg_id, prompt=None, search=True
+                    chat_history,
+                    DEFAULT_MODEL,
+                    chat_id,
+                    msg_id,
+                    prompt=None,
+                    search=True,
                 )
                 first_update_timestamp = None
                 async for delta in stream:
@@ -664,21 +675,17 @@ async def reply_handler(event: events.NewMessage.Event):
         else:
             return
     if not message.is_reply:  # new message
-        if text.startswith("!"):
-            text = text[1:]
-            model = DEFAULT_MODEL
-        else:  # not reply or new message to bot
-            if chat_id == sender_id:  # if in private chat, send hint
-                await send_message(
-                    chat_id,
-                    "Please start a new conversation with $ or reply to a bot message",
-                    msg_id,
-                )
-            return
+        if chat_id == sender_id:  # if in private chat, send hint
+            await send_message(
+                chat_id,
+                "请使用关键词 早饭、中饭、午饭、晚饭、运动、水果、零食等，触发记录每日饮食或运动",
+                msg_id,
+            )
+        raise events.StopPropagation
 
     new_message = text
 
-    db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, model)
+    db[repr((chat_id, msg_id))] = (False, new_message, reply_to_id, DEFAULT_MODEL)
 
     chat_history, model = construct_chat_history(chat_id, msg_id)
     if chat_history is None:
@@ -736,6 +743,11 @@ async def reply_handler(event: events.NewMessage.Event):
                     break
 
 
+@bot.on(events.CallbackQuery())
+async def callback(event: events.CallbackQuery.Event):
+    pass
+
+
 async def main():
 
     async with bot:
@@ -747,16 +759,19 @@ async def main():
                 commands=[
                     types.BotCommand(command, description)
                     for command, description in [
-                        ("ping", "Test bot connectivity"),
-                        ("report", "Report your daily diet and exercise"),
-                        ("search", "Use Google Search to search heat and other information"),
-                        ("set_plan", "Set your personal diet plan"),
-                        ("get_plan", "Get your personal diet plan"),
-                        ("add_whitelist", "Add user to whitelist (admin only)"),
-                        ("del_whitelist", "Delete user from whitelist (admin only)"),
-                        ("get_whitelist", "Get whitelist"),
-                        ("reset_daily_history", "Reset your today's daily history"),
-                        ("reset_daily_history_all", "Reset all your daily history"),
+                        ("ping", "测试Bot连通性"),
+                        ("report", "报告每日饮食和运动情况"),
+                        (
+                            "search",
+                            "使用谷歌搜索饮食热量",
+                        ),
+                        ("set_plan", "设置个人减肥计划"),
+                        ("get_plan", "获取个人减肥计划"),
+                        ("add_whitelist", "添加用户/组到白名单 (管理员)"),
+                        ("del_whitelist", "删除用户/组到白名单 (管理员)"),
+                        ("get_whitelist", "获取白名单 (管理员)"),
+                        ("reset_daily_history", "重置你的每日记录（谨慎）"),
+                        ("reset_daily_history_all", "重置所有用户的每日记录（谨慎）"),
                     ]
                 ],
             )
